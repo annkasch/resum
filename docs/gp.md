@@ -168,11 +168,26 @@ median, not the mean. Undefined correlations are JSON null. Existing coverage
 keys remain compatible. The low-level MFGP coverage evaluator returns these
 scores under `metrics` as well.
 
-The MFGP NLL is a Gaussian/lognormal predictive density in response units; it must not
-be ranked against a count-probability NLL. A lognormal model assigns zero
-probability to a zero observation; its nonfinite NLL is saved as null with an
-explanation rather than silently clipping the observation. Predictive sampling
-uses a fixed seed, and the method/draw count are recorded.
+MFGP NLLs. `density_nll` (with `density_nll_status`, `density_distribution`) is the
+Gaussian/lognormal density of the observed fraction under the GP's observation predictive,
+noise included; it depends on the response units and must not be ranked against a count NLL.
+A lognormal assigns zero density to zero hits; its nonfinite NLL is saved as null with an
+explanation rather than clipping the observation. Runs from before this split call these
+keys `predictive_nll*`.
+
+`count_predictive` (`core.gp_metrics.mfgp_count_scores`) is the score comparable with the
+event models and the binomial GP: 4096 rate draws from the latent GP at the scored level
+**without** observation noise (neither the learned level noise nor binomial point noise; the
+binomial adds the counting noise once), p = draw (identity) or exp(draw) (log; bias-corrected
+fits have latent ≈ log p), then `count_predictive_scores`: `predictive_nll` = binomial mass
+mixed over the draws, coverage, CRPS, MAE/RMSE of the count predictive, plus
+`plugin_count_nll` at the GP's mean rate. It is finite for zero-hit points. Draws outside
+(0, 1) are counted (`invalid_draws`, `invalid_draw_fraction`,
+`design_points_with_invalid_draws`), never clipped; if there are any, the count scores are
+null (`count_status`). Identity mode often has negative draws at dim points; log mode only
+exp(draw) ≥ 1. Arrays: `count_*` in `evaluation_<e>.npz`. A finished MFGP is scored on further
+sets with `python -m core.surrogates score` ([configs.md](configs.md), score config).
+Predictive sampling uses fixed seeds, and the method/draw count are recorded.
 
 These metrics evaluate held-out observations including counting noise. They do
 not establish true latent-rate error or tank-wide population accuracy. Spatial

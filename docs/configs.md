@@ -231,9 +231,19 @@ request fails. Sets the run trained on are refused; the run's test partition nee
 `<partition>_<fidelity>_<checkpoint>_prediction.npz` (ids, coordinates, mean p, last-layer
 draws, donor rows), `_predictive.npz`, `_coverage.png`, `_zscore*.png`.
 
+`run` may also be an MFGP output directory (`model.pkl` + `model.json`: a standalone `mfgp`
+run or `<run>/mfgp`). Its target level is scored with the same count measures from latent
+rate draws, observation noise excluded (`count_predictive` in [gp.md](gp.md)); files are
+`<partition>_<fidelity>_gp_*` (`_prediction.npz`: ids, coordinates, θ, mean rate, latent
+mean/variance), rows have `model: mfgp`. Provider and data default to the MFGP config's
+(combined mode: the training run's) and must have the same θ normalization. Sets of any GP
+level are refused, `test`/`evt_test`/`rate_test` need `unblind_test`; `donors` and
+`checkpoints` don't apply. With rate draws outside (0, 1) the row's count scores are null
+and no predictive file or plots are written.
+
 | Key | Meaning |
 |---|---|
-| `run` | Run directory (training or stream run). Required. |
+| `run` | Run directory (training, stream or MFGP run). Required. |
 | `checkpoints` | Checkpoints to score (`[best]`). |
 | `sets` | Provider partitions as `partition/fidelity`, e.g. `validation/hf`. Required. |
 | `donors` | None: own event inputs (default). `scored`: donors from each scored set itself; `partition/fidelity`: donors from that set. Needs the provider's `transfer_events`. |

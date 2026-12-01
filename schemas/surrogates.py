@@ -1229,6 +1229,10 @@ class ScoreRunConfig(StrictConfigModel):
     Each design point is predicted from its own event inputs unless ``donors`` asks for the
     inputs of other design points (never its own), which needs the provider's
     ``transfer_events`` rule (``core/surrogates/datasets.py``).
+
+    ``run`` may also be an MFGP output directory: its target level is scored from latent rate
+    draws without observation noise (``core.gp_metrics.mfgp_count_scores``); ``donors`` and
+    ``checkpoints`` don't apply there.
     """
 
     run: Path

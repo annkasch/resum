@@ -170,3 +170,92 @@ def test_cli_and_config_paths(run, tmp_path):
     )
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "scored" / "score.json").exists()
+
+
+@pytest.fixture(scope="module")
+def mfgp_run(run):
+    """Standalone log-mode MFGP on the observed fractions of the same prepared data."""
+    pytest.importorskip("GPy")
+    from core.surrogates.mfgp_stage import run_mfgp_config
+    from schemas.surrogates import MFGPRunConfig
+
+    _, root, tmp = run
+    config = MFGPRunConfig(
+        levels=[
+            {"source": "observed_fraction", "partition": "train", "fidelity": "lf"},
+            {"source": "observed_fraction", "partition": "validation", "fidelity": "lf"},
+        ],
+        evaluation=[{"partition": "validation", "fidelity": "hf"}],
+        n_restarts=1,
+        output_transform="log",
+        data_directory=root,
+        data_provider="tests.test_score_stage:NormalizedNpz",
+        output_directory=tmp / "gp",
+    )
+    return run_mfgp_config(config), root, tmp
+
+
+def test_mfgp_stage_reports_count_and_density_scores(mfgp_run):
+    gp_dir, _, _ = mfgp_run
+    (row,) = json.loads((gp_dir / "metrics.json").read_text())
+    assert "predictive_nll" not in row
+    # Zero-hit points: the lognormal density NLL is not finite, the count NLL is.
+    assert row["density_nll"] is None and "outside support" in row["density_nll_status"]
+    count = row["count_predictive"]
+    assert count["draws"] == 4096 and "observation noise excluded" in count["latent"]
+    assert count["count_status"] == "finite" and np.isfinite(count["predictive_nll"])
+    with np.load(gp_dir / "evaluation_0.npz") as arrays:
+        assert arrays["count_mean"].shape == (5,) and arrays["count_lower_2"].shape == (5,)
+
+
+def test_score_mfgp_run_like_an_event_model(mfgp_run):
+    from core.gp_metrics import mfgp_count_scores
+    from core.surrogate_mfgp import load_mfgp
+    from core.surrogates.score_stage import run_score
+
+    gp_dir, root, tmp = mfgp_run
+    # Rates near 1 in the bench set give draws above 1: counted, no scores, no plots.
+    result = run_score(
+        _config(gp_dir, tmp, "gp_scored", sets=["validation/hf", "bench/hf"], seed=4)
+    )
+    report = json.loads((result / "score.json").read_text())
+    assert report["mfgp_run"] and report["data_directory"] == str(root)
+    row, bench = report["rows"]
+    assert row["model"] == "mfgp" and row["level"] == 1 and row["output_transform"] == "log"
+    assert row["design_points"] == 5 and row["events"] == 200
+    assert bench["predictive_nll"] is None and bench["invalid_draws"] > 0
+    assert not (result / "bench_hf_gp_coverage.png").exists()
+    assert (result / "bench_hf_gp_prediction.npz").exists()
+    target, _ = NormalizedNpz(root).load("validation", "hf")
+    hits = np.where(target.event_mask, target.labels, 0).sum(axis=1)
+    expected, _ = mfgp_count_scores(
+        load_mfgp(gp_dir / "model.pkl"),
+        target.theta,
+        hits,
+        target.events_per_design_point,
+        fidelity=1,
+        seed=4,
+    )
+    assert row["hits"] == int(hits.sum())
+    for key in ("predictive_nll", "plugin_count_nll", "invalid_draws", "count_status"):
+        assert row[key] == expected[key]
+    assert row["count_status"] == "finite" and np.isfinite(row["crps"])
+    for suffix in ("prediction.npz", "predictive.npz", "coverage.png", "zscore.png"):
+        assert (result / f"validation_hf_gp_{suffix}").exists()
+
+
+def test_score_mfgp_refuses_level_sets_test_donors_and_other_normalization(mfgp_run):
+    from core.surrogates.score_stage import run_score
+
+    gp_dir, root, tmp = mfgp_run
+    with pytest.raises(ValueError, match="fitted on"):
+        run_score(_config(gp_dir, tmp, "gp_level", sets=["validation/lf"]))
+    with pytest.raises(ValueError, match="unblind_test"):
+        run_score(_config(gp_dir, tmp, "gp_test", sets=["test/lf"]))
+    with pytest.raises(ValueError, match="donors"):
+        run_score(_config(gp_dir, tmp, "gp_donors", sets=["bench/hf"], donors="scored"))
+    with pytest.raises(ValueError, match="checkpoints"):
+        run_score(_config(gp_dir, tmp, "gp_ckpt", sets=["bench/hf"], checkpoints=["final"]))
+    with pytest.raises(ValueError, match="normalization"):
+        run_score(_config(gp_dir, tmp, "gp_norm", sets=["bench/hf"], data_provider=None))
+    run_score(_config(gp_dir, tmp, "gp_test_open", sets=["test/lf"], unblind_test=True))

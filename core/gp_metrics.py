@@ -122,17 +122,21 @@ def mfgp_metrics(gp, theta, observed, *, fidelity=None, seed=42, n_draws=4096, n
         if log_space
         else norm.logpdf(observed, loc=mu, scale=sigma)
     )
-    result["predictive_nll"] = float(-logpdf.mean()) if np.isfinite(logpdf).all() else None
-    result["predictive_nll_status"] = (
+    # Density of the observed fraction: depends on the response units and is -inf for zero
+    # hits in log mode. The count-mass NLL comparable with the event models and the binomial
+    # GP is mfgp_count_scores.
+    result["density_nll"] = float(-logpdf.mean()) if np.isfinite(logpdf).all() else None
+    result["density_nll_status"] = (
         "finite"
         if np.isfinite(logpdf).all()
         else "nonfinite: observation outside support or degenerate variance"
     )
-    result["predictive_distribution"] = (
+    result["density_distribution"] = (
         "lognormal response density" if log_space else "Gaussian response density"
     )
-    result["nll_measure"] = (
-        "density in original response units; not comparable to count probability mass"
+    result["density_nll_measure"] = (
+        "density in original response units, observation noise included; not comparable to "
+        "count probability mass (count_predictive.predictive_nll)"
     )
     result["crps_method"] = f"empirical marginal predictive draws; n={n_draws}, seed={seed}"
     return result
@@ -164,6 +168,72 @@ def coverage_by_brightness(observed, intervals, rate):
 
 # Central predictive intervals keyed by Gaussian-equivalent sigma level.
 SIGMA_LEVELS = {1: erf(1 / sqrt(2)), 2: erf(2 / sqrt(2)), 3: erf(3 / sqrt(2))}
+
+
+# SeedSequence keys under the caller's seed for the MFGP count scores.
+LATENT_DRAW_KEY, COUNT_SAMPLE_KEY = 2, 3
+COUNT_DRAWS = 4096
+
+
+def mfgp_count_scores(gp, theta, hits, trials, *, fidelity=None, seed=0, n_draws=COUNT_DRAWS):
+    """Count-mass predictive scores of an MFGP, comparable with the event models' and the
+    binomial GP's (``count_predictive_scores``).
+
+    theta [B, D]; hits, trials [B]; seed: int or sequence of ints (SeedSequence entropy).
+    Rate draws come from the latent GP at ``fidelity`` without observation noise (neither the
+    learned level noise nor binomial point noise: the binomial adds the counting noise once):
+    p = draw (identity mode) or exp(draw) (log mode). Draws outside (0, 1) are counted, never
+    clipped; if there are any, the scores are None (``count_status`` says why) and arrays None.
+    Returns (scores, arrays).
+    """
+    from scipy.stats import binom
+
+    counts = []
+    for name, value in (("hits", hits), ("trials", trials)):
+        value = np.asarray(value)
+        integral = np.rint(value)
+        if not np.array_equal(integral, value):
+            raise ValueError(f"{name} must be whole counts")
+        counts.append(integral.astype(np.int64))
+    hits, trials = counts
+    key = [int(s) for s in np.atleast_1d(seed)]
+    mu, latent = gp.predict_transformed(theta, fidelity=fidelity, include_noise=False)  # [B]
+    rng = np.random.default_rng(np.random.SeedSequence([*key, LATENT_DRAW_KEY]))
+    draws = rng.normal(mu, np.sqrt(latent), size=(n_draws, len(mu)))  # [S, B]
+    log_space = getattr(gp, "output_transform", "identity") == "log"
+    with np.errstate(over="ignore"):
+        p = np.exp(draws) if log_space else draws
+    invalid = ~(np.isfinite(p) & (p > 0) & (p < 1))  # [S, B]
+    record = dict(
+        latent=(
+            "MFGP latent at the scored level, observation noise excluded; "
+            + ("p = exp(draw)" if log_space else "p = draw")
+        ),
+        draws=n_draws,
+        invalid_draws=int(invalid.sum()),
+        invalid_draw_fraction=float(invalid.mean()),
+        design_points_with_invalid_draws=int(invalid.any(axis=0).sum()),
+    )
+    if invalid.any():
+        return dict(
+            record,
+            count_status="not scored: rate draws outside (0, 1) (counted, not clipped)",
+            predictive_nll=None,
+            plugin_count_nll=None,
+        ), None
+    sample_seed = int(np.random.SeedSequence([*key, COUNT_SAMPLE_KEY]).generate_state(1)[0])
+    scores, arrays = count_predictive_scores(hits, trials, p, seed=sample_seed)
+    rate, _ = gp.predict(theta, fidelity=fidelity)  # [B] posterior mean rate
+    plugin_valid = bool(np.all((rate > 0) & (rate < 1)))
+    scores.update(
+        record,
+        count_status="finite",
+        plugin_count_nll=(
+            float(-binom.logpmf(hits, trials, rate).mean()) if plugin_valid else None
+        ),
+    )
+    arrays.update(latent_mean=mu, latent_variance=latent, rate_mean=rate)
+    return scores, arrays
 
 
 def count_predictive_scores(hits, trials, probability_draws, *, seed=0):

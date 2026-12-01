@@ -71,8 +71,8 @@ def main():
     within_point.add_argument("config")
     score = commands.add_parser(
         "score",
-        help="Predictive scores of a finished event model (Bayesian last layer) on design-point "
-        "sets, as for the binomial GP",
+        help="Predictive scores of a finished event model (Bayesian last layer) or MFGP on "
+        "design-point sets, as for the binomial GP",
     )
     score.add_argument("config")
     score.add_argument("--run-seed", type=int, metavar="N", help=run_seed_help)

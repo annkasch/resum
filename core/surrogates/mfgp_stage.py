@@ -16,8 +16,12 @@ Output directory::
     levels.json              level settings, design point counts, data provenance, log_offset_mean
     model.pkl, model.json    fitted GP and its metadata
     evaluation_<k>.npz       per evaluation set: observed, GP mean/sigma/intervals,
-                             quantile_z (randomized quantile residuals of the hits), ...
-    metrics.json             one row per evaluation set
+                             quantile_z (randomized quantile residuals of the hits), ...,
+                             count_* arrays of the count predictive (when scored)
+    metrics.json             one row per evaluation set: density metrics of the GP's
+                             observation predictive (density_nll, ...) and count_predictive,
+                             the binomial count NLL / coverage / CRPS mixed over latent rate
+                             draws (core.gp_metrics.mfgp_count_scores)
     development_map.npz      top-level prediction at every loaded design point
     compute.json             wall/CPU time and allocated cores per stage (core.compute)
 """
@@ -28,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from core.compute import ComputeLog
-from core.gp_metrics import coverage_by_brightness, mfgp_metrics
+from core.gp_metrics import coverage_by_brightness, mfgp_count_scores, mfgp_metrics
 
 
 def _model_mean(model, batch, *, n_context, seed):
@@ -353,6 +357,15 @@ def run_mfgp(
         )
         if no_offset:
             scores["quantile_z_rates_outside_unit_interval"] = no_offset
+        # Count-mass scores, comparable with the event models and the binomial GP.
+        count_scores, count_arrays = mfgp_count_scores(
+            gp,
+            batch.theta,
+            np.rint(observed * events),
+            events,
+            fidelity=level,
+            seed=[metrics_seed, e],
+        )
         if noise is not None:
             scores["observation_noise"] = "learned + binomial count noise at the predicted rate"
             scores["rates_outside_unit_interval"] = outside  # learned noise only there
@@ -370,9 +383,14 @@ def run_mfgp(
                 for k in (1, 2, 3)
             },
             coverage_by_brightness=coverage_by_brightness(observed, intervals, mean),
+            count_predictive=count_scores,
         )
         metrics.append(scores)
-        extra = {}
+        extra = {
+            f"count_{key}": value
+            for key, value in (count_arrays or {}).items()
+            if key not in ("observed", "hits", "target_events")
+        }
         if model is not None:
             extra["model_mean"] = _model_mean(
                 model, batch, n_context=cfg.n_context, seed=metrics_seed

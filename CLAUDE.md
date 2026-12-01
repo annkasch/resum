@@ -41,8 +41,8 @@ for config settings.
   learnability test in the read-out (`residual_test:`, `core/surrogates/residual.py`, LightGBM).
 - Finished runs are re-scored from their saved logits without retraining: `residual`,
   `within_point` (`core/surrogates/finished_run.py` reloads and checks the inputs). `score`
-  predicts prepared sets anew with a finished last-layer model and scores them like the
-  binomial GP; donor event inputs only with the provider's `transfer_events` rule.
+  predicts prepared sets anew with a finished last-layer model or MFGP and scores them like
+  the binomial GP (MFGP: binomial mixed over latent rate draws, no observation noise); donor event inputs only with the provider's `transfer_events` rule.
 
 ## Environment
 - Repo-local `.venv` from `pyproject.toml` + `uv.lock`; call `.venv/bin/python`,
