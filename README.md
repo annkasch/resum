@@ -8,8 +8,8 @@ process combines them with simulated hit fractions across fidelity levels.
 ## Install
 
 ```bash
-git clone https://github.com/annkasch/RESUM_FLEX.git
-cd RESUM_FLEX
+git clone https://github.com/annkasch/resum.git
+cd resum
 uv sync --extra gp      # or: pixi run uv sync --extra gp
 ```
 

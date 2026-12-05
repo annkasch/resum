@@ -131,7 +131,7 @@ After a change, run `scripts/smoke.py` (pipeline check only; also `pytest -m smo
 ## Workflow
 After each finished, tested step: commit the code, tests and docs you changed (stage files
 explicitly, leave the user's uncommitted edits out) and push the current branch to `origin`
-(the fork), never `upstream`. When you add, rename or remove modules, commands or rules, update
-this file in the same commit. Local notes (`.claude/`, incl. `status.md`) are never committed.
+(annkasch/resum); the old fork (remote `fork`) only on request, never `upstream`. When you
+add, rename or remove modules, commands or rules, update this file in the same commit. Local notes (`.claude/`, incl. `status.md`) are never committed.
 `status.md` holds open items only (now, waiting on the user, next, known issues), one line per
 item: at the end of each task delete finished items and add new ones; no history.
