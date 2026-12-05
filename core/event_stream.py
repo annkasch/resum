@@ -10,7 +10,7 @@ with a 3-D direction for its spherical harmonics.
 
 An event source delivers these records in random order; the run config names it by import
 path (``event_source: module:Class``) and passes ``event_source_options`` to its constructor
-unchanged. RESUM_FLEX never imports a data package directly.
+unchanged. RESuM never imports a data package directly.
 """
 
 from typing import Protocol

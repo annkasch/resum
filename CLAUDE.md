@@ -1,4 +1,4 @@
-# RESUM_FLEX — agent brief
+# RESuM — agent brief
 
 Application-independent toolkit for rare-event surrogates, a modular refactor of RESuM
 ([paper](https://openreview.net/pdf?id=lqTILjL6lP)). Event models learn per-event outcome

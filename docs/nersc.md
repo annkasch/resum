@@ -45,7 +45,7 @@ on `PYTHONPATH`:
 #SBATCH --gpus-per-node=1 --ntasks-per-node=1
 
 module load pytorch
-export PYTHONPATH="/path/to/RESUM_FLEX${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="/path/to/resum${PYTHONPATH:+:$PYTHONPATH}"
 export OMP_NUM_THREADS=4     # data-loader threads per rank
 srun --cpu-bind=none python -u -m core.surrogates stream CONFIG.yaml
 # several GPUs: srun --cpu-bind=none torchrun --standalone --nproc-per-node=4 -m core.surrogates stream CONFIG.yaml

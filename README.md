@@ -1,4 +1,4 @@
-# RESUM_FLEX
+# RESuM
 
 A modular refactor of [RESuM](https://openreview.net/pdf?id=lqTILjL6lP), a surrogate model
 for rare-event design problems. Event models (CNP, MLP, tabular transformer, BDT) learn

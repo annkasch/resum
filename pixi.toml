@@ -1,7 +1,7 @@
 [workspace]
 name = "resum-flex-tooling"
 version = "0.0.1"
-description = "Cross-platform task runner for the uv-managed RESUM_FLEX Python project"
+description = "Cross-platform task runner for the uv-managed RESuM Python project"
 channels = ["conda-forge"]
 platforms = ["linux-64", "osx-64", "osx-arm64", "win-64"]
 

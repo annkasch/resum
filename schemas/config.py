@@ -1,4 +1,4 @@
-"""Static configuration schema for RESUM_FLEX.
+"""Static configuration schema for RESuM.
 
 Loads a legacy YAML configuration into a typed pydantic tree so hyperparameters,
 kernel choices, and per-scenario MAE thresholds are validated up-front

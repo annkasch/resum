@@ -1,4 +1,4 @@
-"""Data contracts for the RESUM_FLEX pipeline.
+"""Data contracts for the RESuM pipeline.
 
 All array fields are `numpy.ndarray` — framework-neutral. PyTorch conversion
 happens inside ``core/networks.py``; ``core/surrogate_mfgp.py`` (GPy/Emukit)

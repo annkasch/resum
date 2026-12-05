@@ -1,4 +1,4 @@
-"""Interchangeable event models for RESUM_FLEX.
+"""Interchangeable event models for RESuM.
 
 build_surrogate -> fit -> predict -> save/load, independent of model family.
 """
