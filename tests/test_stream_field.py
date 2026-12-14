@@ -536,3 +536,42 @@ def test_stream_run_trains_with_weight_decay(tmp_path):
     assert report["steps"] == -(-6000 // 256)
     experiment = json.loads((tmp_path / "run" / "experiment.json").read_text())
     assert experiment["resolved_config"]["training"]["weight_decay"] == 0.1
+
+
+def test_stream_run_stops_when_the_loss_is_not_finite(tmp_path, monkeypatch):
+    """A diverged run fails at the next evaluation instead of after all passes."""
+    import torch
+
+    original = torch.nn.functional.binary_cross_entropy_with_logits
+    monkeypatch.setattr(
+        torch.nn.functional,
+        "binary_cross_entropy_with_logits",
+        lambda *args, **kwargs: original(*args, **kwargs) * float("nan"),
+    )
+    config = _run_config(tmp_path, n_passes=2, eval_every=5)
+    model = config.model.model_copy(update={"last_layer": None})
+    config = config.model_copy(update={"evaluation": [], "model": model})
+    with pytest.raises(ValueError, match="Training loss is not finite at step 5"):
+        run_stream(config)
+    assert not (tmp_path / "run" / "experiment.json").exists()
+
+
+@pytest.mark.parametrize("clip", [None, 0.5])
+def test_stream_run_clips_gradients_only_when_set(tmp_path, monkeypatch, clip):
+    import torch
+
+    calls = []
+    original = torch.nn.utils.clip_grad_norm_
+    monkeypatch.setattr(
+        torch.nn.utils, "clip_grad_norm_", lambda p, c, *a, **k: calls.append(c) or original(p, c)
+    )
+    training = {"n_passes": 1, "eval_every": 10}
+    if clip is not None:
+        training["grad_clip"] = clip
+    config = _run_config(tmp_path, **training)
+    model = config.model.model_copy(update={"last_layer": None})
+    config = config.model_copy(update={"evaluation": [], "model": model})
+    report = run_stream(config)
+    assert calls == ([] if clip is None else [clip] * report["steps"])
+    experiment = json.loads((tmp_path / "run" / "experiment.json").read_text())
+    assert experiment["resolved_config"]["training"]["grad_clip"] == clip

@@ -694,11 +694,20 @@ def run_stream(config: StreamRunConfig) -> dict:
     model.metadata = metadata
 
     def evaluate(step, pass_index, train_loss, learning_rate):
+        # Read here anyway, so the check costs no extra GPU sync; every rank checks its own
+        # training loss (a diverged DDP model is diverged on all ranks).
+        if not math.isfinite(train_loss):
+            raise ValueError(
+                f"Training loss is not finite at step {step} (pass {pass_index}); the run "
+                "diverged: lower learning_rate or set training.grad_clip"
+            )
         if rank != 0:
             return
         model.module.eval()
         loss = _log_loss(model.module.forward_events, validation, device, autocast)
         model.module.train()
+        if not math.isfinite(loss):
+            raise ValueError(f"Validation loss is not finite at step {step} (pass {pass_index})")
         row = dict(
             step=step,
             pass_index=pass_index,
@@ -732,6 +741,8 @@ def run_stream(config: StreamRunConfig) -> dict:
                 )
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
+                if training.grad_clip is not None:
+                    torch.nn.utils.clip_grad_norm_(model.module.parameters(), training.grad_clip)
                 optimizer.step()
                 learning_rate = optimizer.param_groups[0]["lr"]  # the rate of this step
                 step += 1

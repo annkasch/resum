@@ -77,6 +77,11 @@ parameters; not biases, norm scales or null embeddings). Decoupled decay shrinks
 learning rate, so under a cosine schedule it fades too. Alternatives to compare against:
 `dropout` and the width (`hidden_dims`) in `architecture`.
 
+Gradient clipping: `training.grad_clip` (maximum gradient norm, default none = no clipping;
+design-point training defaults to 1.0). Divergence: at each evaluation the run stops with an
+error if the training or validation loss is not finite, so a diverged run fails at most
+`eval_every` steps late instead of at the end (checked there to avoid a GPU sync every step).
+
 The mlp and transformer checkpoints are ordinary field checkpoints (a field without
 encodings, with an MLP or transformer network). `predict` evaluates them on design-point
 data: each φ column is mapped from the data's normalization into the model's stream units,

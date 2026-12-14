@@ -972,6 +972,8 @@ class StreamTraining(StrictConfigModel):
     lr_schedule: LearningRateSchedule = Field(default_factory=ConstantSchedule)
     # As in NeuralTraining: AdamW decay of the weight matrices only; 0 = plain Adam.
     weight_decay: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    # Maximum gradient norm (clip_grad_norm_ after backward); None = no clipping, as before.
+    grad_clip: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     eval_every: int = Field(default=200, gt=0)  # optimizer steps between validations
     seed: int = 0
     device: Literal["cpu", "cuda"] = "cuda"
