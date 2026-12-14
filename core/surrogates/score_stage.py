@@ -33,7 +33,7 @@ from core.surrogates.inference import (
     uncertainty_record,
 )
 from core.surrogates.readout import plot_predictive_coverage, predictive_scores
-from schemas.surrogates import ScoreRunConfig, SurrogateRunConfig
+from schemas.surrogates import TEST_PARTITIONS, ScoreRunConfig, SurrogateRunConfig
 
 
 def run_sets(resolved) -> tuple[set[tuple[str, str]], str | None]:
@@ -92,9 +92,11 @@ def run_score(config: ScoreRunConfig) -> Path:
     trained = [f"{p}/{f}" for p, f in sets if (p, f) in training]
     if trained:
         raise ValueError(f"{run} was trained on {trained}; score held-out sets only")
-    blinded = [f"{p}/{f}" for p, f in sets if p == test]
+    # Every test partition is blinded, also for runs without partitions (stream runs) or with
+    # another test partition than the one scored.
+    blinded = [f"{p}/{f}" for p, f in sets if p in TEST_PARTITIONS or p == test]
     if blinded and not config.unblind_test:
-        raise ValueError(f"{blinded} is the run's test partition; set unblind_test: true")
+        raise ValueError(f"{blinded} is a blinded test partition; set unblind_test: true")
     data_provider = (
         resolved.get("data_provider") if config.data_provider == "run" else config.data_provider
     )
@@ -198,8 +200,6 @@ def _run_score_mfgp(config: ScoreRunConfig) -> Path:
     from core.gp_metrics import mfgp_count_scores
     from core.surrogate_mfgp import load_mfgp
     from core.surrogates.datasets import load_provider
-    from schemas.surrogates import TEST_PARTITIONS
-
     run, output = config.run, config.output_directory
     if config.donors is not None:
         raise ValueError("An MFGP predicts from theta only; donors don't apply")

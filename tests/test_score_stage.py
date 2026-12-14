@@ -147,6 +147,24 @@ def test_training_sets_test_blinding_and_names(run):
             ScoreRunConfig(run=output, output_directory=tmp / "x", **bad)
 
 
+def test_every_test_partition_is_blinded(run, tmp_path):
+    """Also test partitions other than the run's own, and runs without partitions (stream)."""
+    from core.surrogates.score_stage import run_score
+
+    output, _, tmp = run  # its test partition is "test"
+    for name in ("rate_test/hf", "evt_test/lf"):
+        with pytest.raises(ValueError, match="unblind_test"):
+            run_score(_config(output, tmp, "other_test", sets=[name]))
+    stream = tmp_path / "stream_run"  # a stream run records no partitions
+    stream.mkdir()
+    resolved = {"evaluation": [{"partition": "rate_validation", "fidelity": "hf"}]}
+    (stream / "experiment.json").write_text(json.dumps({"resolved_config": resolved}))
+    for name in ("rate_test/hf", "test/lf"):
+        with pytest.raises(ValueError, match="unblind_test"):
+            run_score(_config(stream, tmp_path, "stream_score", sets=[name]))
+    assert not (tmp_path / "stream_score").exists()  # refused before writing anything
+
+
 def test_cli_and_config_paths(run, tmp_path):
     import subprocess
     import sys
