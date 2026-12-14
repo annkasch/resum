@@ -36,10 +36,11 @@ from core.surrogates.readout import plot_predictive_coverage, predictive_scores
 from schemas.surrogates import TEST_PARTITIONS, ScoreRunConfig, SurrogateRunConfig
 
 
-def run_sets(resolved) -> tuple[set[tuple[str, str]], str | None]:
-    """(training sets as (partition, fidelity), test partition) of a run's resolved config."""
+def run_sets(resolved) -> tuple[set[tuple[str, str]], str | None, tuple[str, str] | None]:
+    """(training sets as (partition, fidelity), test partition, checkpoint-selection set) of a
+    run's resolved config; the selection set is None when the run validated nothing."""
     if "evaluation" in resolved:  # stream run: trained on an event store, no partitions
-        return set(), None
+        return set(), None, None
     fields = SurrogateRunConfig.model_fields
     partitions = resolved.get("partitions") or fields["partitions"].get_default(
         call_default_factory=True
@@ -50,7 +51,10 @@ def run_sets(resolved) -> tuple[set[tuple[str, str]], str | None]:
         if train_sets is None
         else {(t["partition"], t["fidelity"]) for t in train_sets}
     )
-    return training, partitions.get("test")
+    fidelity = resolved.get("selection_fidelity") or fields["selection_fidelity"].default
+    validated = resolved.get(f"{fidelity}_validation", fields[f"{fidelity}_validation"].default)
+    selection = (partitions["validation"], fidelity) if validated else None
+    return training, partitions.get("test"), selection
 
 
 def is_mfgp_run(run: Path) -> bool:
@@ -87,11 +91,15 @@ def run_score(config: ScoreRunConfig) -> Path:
         return _run_score_mfgp(config)
     experiment = json.loads((run / "experiment.json").read_text())
     resolved = experiment["resolved_config"]
-    training, test = run_sets(resolved)
+    training, test, selection = run_sets(resolved)
     sets = [tuple(name.split("/")) for name in config.sets]
     trained = [f"{p}/{f}" for p, f in sets if (p, f) in training]
     if trained:
         raise ValueError(f"{run} was trained on {trained}; score held-out sets only")
+    if selection in sets:
+        raise ValueError(
+            f"{run} chose its checkpoints on {'/'.join(selection)}; score held-out sets only"
+        )
     # Every test partition is blinded, also for runs without partitions (stream runs) or with
     # another test partition than the one scored.
     blinded = [f"{p}/{f}" for p, f in sets if p in TEST_PARTITIONS or p == test]

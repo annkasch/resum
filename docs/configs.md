@@ -226,7 +226,8 @@ anew (`core/surrogates/inference.py`); the hits come from the provider's labels.
 point is predicted from its own event inputs unless `donors` asks for the inputs of other design
 points (a fresh event sample, so nothing of its own simulation enters; never its own), which
 needs the provider's `transfer_events` rule (`core/surrogates/datasets.py`); without it a donor
-request fails. Sets the run trained on are refused; every test partition (`test`, `evt_test`,
+request fails. Sets the run trained on are refused, and so is the set it chose its checkpoints
+on (`partitions.validation` at `selection_fidelity`); every test partition (`test`, `evt_test`,
 `rate_test`) and the run's own test partition need `unblind_test`, also for stream runs.
 Writes into a new `output_directory` (e.g. a folder in the run): `score.json` (one row per
 checkpoint and set: scores, event inputs, provenance), `compute.json` and per set

@@ -165,6 +165,29 @@ def test_every_test_partition_is_blinded(run, tmp_path):
     assert not (tmp_path / "stream_score").exists()  # refused before writing anything
 
 
+def test_checkpoint_selection_set_is_refused(run, tmp_path):
+    """The set a run chose its best checkpoint on is not held out; other fidelities are."""
+    from core.surrogates.score_stage import run_score, run_sets
+
+    output, _, tmp = run  # selects on validation/lf (default selection_fidelity)
+    with pytest.raises(ValueError, match="chose its checkpoints on validation/lf"):
+        run_score(_config(output, tmp, "selection", sets=["bench/hf", "validation/lf"]))
+    assert not (tmp / "selection").exists()
+    resolved = {
+        "partitions": {"train": "evt_train", "validation": "evt_validation", "test": "rate_test"},
+        "selection_fidelity": "hf",
+        "hf_validation": True,
+    }
+    fake = tmp_path / "hf_selection"
+    fake.mkdir()
+    (fake / "experiment.json").write_text(json.dumps({"resolved_config": resolved}))
+    with pytest.raises(ValueError, match="evt_validation/hf"):
+        run_score(_config(fake, tmp_path, "hf_score", sets=["evt_validation/hf"]))
+    assert run_sets(resolved)[2] == ("evt_validation", "hf")
+    assert run_sets({**resolved, "selection_fidelity": "lf", "lf_validation": False})[2] is None
+    assert run_sets({"evaluation": []})[2] is None  # stream runs select on their own store
+
+
 def test_cli_and_config_paths(run, tmp_path):
     import subprocess
     import sys
