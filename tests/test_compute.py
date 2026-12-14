@@ -67,3 +67,33 @@ def test_physical_cores_merge_hyperthreads(tmp_path):
     assert physical_cores([0, 2], sysfs=tmp_path) == 1
     # Unreadable topology: count logical CPUs.
     assert physical_cores([0, 1, 7], sysfs=tmp_path / "missing") == 3
+
+
+def test_training_threads_apply_to_training_and_last_layer_only(tmp_path):
+    """training_threads sets torch threads of those two stages; evaluation keeps its own."""
+    import numpy as np
+    import torch
+
+    from core.surrogates.experiment import run_experiment
+    from data.pseudo_generator import for_scenario
+    from schemas.surrogates import SurrogateRunConfig
+
+    root = tmp_path / "data"
+    for split, seed in [("train", 1), ("validation", 2)]:
+        batch = for_scenario("S1", seed=seed).generate(n_trials=4, n_events=30, seed=seed)
+        folder = root / "batches" / split
+        folder.mkdir(parents=True)
+        np.savez(folder / "lf.npz", mode=batch.mode.value, theta=batch.theta, phi=batch.phi,
+                 labels=batch.labels)
+    before = torch.get_num_threads()
+    output = run_experiment(SurrogateRunConfig(
+        model={"kind": "mlp", "architecture": {"hidden_dims": [8]}, "last_layer": {"draws": 100}},
+        training=dict(backend="neural", n_steps=4, eval_every=2, batch_size=2, n_events=12),
+        data_directory=root, output_directory=tmp_path / "run", hf_validation=False,
+        selection="bernoulli_log_loss", training_threads=2,
+    ))
+    threads = {s["name"]: s["torch_threads"]
+               for s in json.loads((output / "compute.json").read_text())["stages"]}
+    assert threads["training"] == threads["last_layer_fit"] == 2
+    assert threads["evaluation"] == before
+    assert torch.get_num_threads() == before  # restored after the run

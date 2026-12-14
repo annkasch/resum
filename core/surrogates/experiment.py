@@ -1,6 +1,7 @@
 """One prepared-data experiment workflow, independent of notebooks/scripts."""
 
 import json
+from contextlib import contextmanager
 
 import numpy as np
 
@@ -153,7 +154,11 @@ def run_experiment(config: SurrogateRunConfig):
     model.metadata = metadata
     output.mkdir(parents=True, exist_ok=True)
     (output / "experiment.json").write_text(json.dumps(metadata, indent=2, allow_nan=False))
-    with evaluation_threads(config.evaluation_threads), compute.stage("training"):
+    with (
+        torch_threads(config.training_threads),
+        evaluation_threads(config.evaluation_threads),
+        compute.stage("training"),
+    ):
         if config.stages:
             from core.surrogates.stages import fit_stages
 
@@ -174,7 +179,7 @@ def run_experiment(config: SurrogateRunConfig):
             )
     (output / "history.json").write_text(json.dumps(result.history, indent=2, allow_nan=False))
     if getattr(config.model, "last_layer", None) is not None:
-        with compute.stage("last_layer_fit"):
+        with torch_threads(config.training_threads), compute.stage("last_layer_fit"):
             _fit_last_layers(output / "checkpoints", train, config)
     (output / "sampling_audit.json").write_text(json.dumps(result.sampling_audit, indent=2))
     with compute.stage("evaluation"):
@@ -283,6 +288,19 @@ def _evaluate(config, output, train, batches, episodes, load_split):
         from viz.surrogate import plot_fine_tuning_comparison
 
         plot_fine_tuning_comparison(output)
+
+
+@contextmanager
+def torch_threads(n: int):
+    """torch CPU threads inside the block (``training_threads``); restored afterwards."""
+    import torch
+
+    previous = torch.get_num_threads()
+    torch.set_num_threads(n)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(previous)
 
 
 def _fit_last_layers(directory, train, config):

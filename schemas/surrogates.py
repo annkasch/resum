@@ -847,6 +847,9 @@ class SurrogateRunConfig(SurrogateConfig):
     selection_max_design_points: int | None = Field(default=None, gt=0)
     # CPU threads for evaluation passes only; training steps keep their own thread count.
     evaluation_threads: int = Field(default=1, gt=0)
+    # CPU threads (torch) of the training steps and the last-layer fit; 1 keeps earlier runs
+    # bit-reproducible, more is faster on CPU (results then differ in the last digits).
+    training_threads: int = Field(default=1, gt=0)
     # Label draws per design point for the within-design-point null (read-out); the ±3σ
     # coverage rests on ~draws/740 draws per tail (1000: rough, 10 000: ~10× the cost).
     within_point_null_draws: int = Field(default=1000, ge=100)
