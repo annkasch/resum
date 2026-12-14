@@ -12,14 +12,14 @@ a few GB of memory. That covers test files, the full suite (~12 min), `pytest -m
 
 Everything else goes to a compute node: longer runs, multi-threaded work, training on real data,
 large GP fits. Interactive: `salloc --account=<project> --constraint=cpu --qos=interactive
---time=01:00:00 --nodes=1`; batch: a `debug` job (below).
+--time=01:00:00 --nodes=1`; batch: see the queue rule below.
 
 ## CPU jobs (`train`, `predict`, `mfgp`, `binomial`)
 
 ```bash
 #SBATCH --account=<project>
 #SBATCH --constraint=cpu
-#SBATCH --qos=debug          # smoke/debug only (<= 30 min); real runs: --qos=regular
+#SBATCH --qos=shared         # billed for the CPUs asked; debug/regular bill the whole node
 #SBATCH --time=00:15:00
 #SBATCH --nodes=1 --ntasks=1 --cpus-per-task=32
 
@@ -27,10 +27,13 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 srun --cpu-bind=none .venv/bin/python -u -m core.surrogates train CONFIG.yaml
 ```
 
-- `debug` is for checking that a pipeline runs and how long a step takes; real runs use
-  `regular` with the time they need.
-- Large GP fits may use more BLAS threads (e.g. 32); training keeps one Torch thread (the CLI
-  sets it).
+- Queue: `debug` and `regular` allocate and bill whole nodes (256 CPUs, also for a 32-CPU job);
+  `shared` bills only the CPUs asked (8x less for 32 CPUs), at most 48 h and one node, ~1.9 GB
+  memory per CPU. Per job: <= 10 min → `debug`; longer → `shared` if `sbatch --test-only`
+  estimates its start within 4 h, else `debug` (<= 30 min) or `regular`. Jobs that fill whole
+  nodes use `regular`.
+- Large GP fits may use more BLAS threads (e.g. 32); training uses `training_threads` Torch
+  threads (default 1; 16 = one per core of a 32-CPU job).
 - Give only the slow stage a long `--time`: a pending job's limit can be lowered with
   `scontrol update`, but usually not raised.
 - Chain stages with `--dependency=afterok:JOBID` (train → predict → mfgp).
