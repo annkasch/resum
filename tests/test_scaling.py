@@ -1,12 +1,13 @@
-"""Tests for ``core/scaling.py`` and the ``StandardBatch``
-scale-imbalance warning.
+"""Tests for ``core/scaling.py`` and the once-per-dataset
+scale-imbalance check (``schemas.data_models.scale_imbalance``).
 
 These guard against regressions of the "silent killer" reported when
 applying the framework to real physical inputs (Energy ∈ [500, 3000]
 keV alongside Threshold ∈ [0, 1]): the CNP encoder went scale-blind
 to the small-magnitude dimension. The framework now (a) provides a
-:class:`MinMaxScaler` to fix it explicitly, and (b) warns at batch
-construction when the imbalance is detectable.
+:class:`MinMaxScaler` to fix it explicitly, and (b) warns where a
+dataset is created when the imbalance is detectable (not per batch:
+batches are rebuilt at every training step).
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from schemas.data_models import (
     InputMode,
     ScaleImbalanceWarning,
     StandardBatch,
+    check_scale_imbalance,
+    scale_imbalance,
 )
 
 # ---------------------------------------------------------------------------
@@ -96,98 +99,70 @@ def test_dim_mismatch_raises() -> None:
 
 
 # ---------------------------------------------------------------------------
-# StandardBatch scale-imbalance warning.
+# Scale-imbalance check, once per dataset.
 # ---------------------------------------------------------------------------
 
 
-def _binary_labels(B: int = 8, N: int = 6, seed: int = 0) -> np.ndarray:
-    rng = np.random.default_rng(seed)
-    return rng.binomial(1, 0.3, size=(B, N)).astype(np.int8)
+def _imbalance_warnings(check, *args):
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        record = check(*args)
+    return record, [item for item in w if issubclass(item.category, ScaleImbalanceWarning)]
 
 
 def test_warns_on_imbalanced_theta() -> None:
     rng = np.random.default_rng(0)
     theta = np.column_stack([
-        rng.uniform(500.0, 3000.0, size=12),  # range ~2500
-        rng.uniform(0.0, 1.0, size=12),       # range ~1   → ratio ~2500×
+        rng.uniform(500.0, 3000.0, size=12),  # spread ~700
+        rng.uniform(0.0, 1.0, size=12),       # spread ~0.3 → ratio ~2500×
     ])
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        StandardBatch(
-            mode=InputMode.DESIGN_ONLY,
-            theta=theta, phi=None,
-            labels=_binary_labels(B=12),
-        )
-    matches = [item for item in w if issubclass(item.category, ScaleImbalanceWarning)]
-    assert len(matches) == 1
-    assert "theta" in str(matches[0].message)
+    record, matches = _imbalance_warnings(check_scale_imbalance, theta, "theta")
+    assert len(matches) == 1 and "theta" in str(matches[0].message)
+    assert record["imbalanced"] and record["ratio"] > 1000 and len(record["spread"]) == 2
 
 
 def test_warns_on_imbalanced_phi() -> None:
     rng = np.random.default_rng(0)
     phi = np.stack([
-        rng.uniform(100.0, 200.0, size=(8, 6)),  # range ~100
-        rng.uniform(0.0, 0.5,    size=(8, 6)),   # range ~0.5 → ratio ~200×
+        rng.uniform(100.0, 200.0, size=(8, 6)),
+        rng.uniform(0.0, 0.5, size=(8, 6)),  # ratio ~200×, columns over [B, N]
     ], axis=-1)
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        StandardBatch(
-            mode=InputMode.EVENT_ONLY,
-            theta=None, phi=phi,
-            labels=_binary_labels(B=8, N=6),
-        )
-    matches = [item for item in w if issubclass(item.category, ScaleImbalanceWarning)]
-    assert len(matches) == 1
-    assert "phi" in str(matches[0].message)
+    record, matches = _imbalance_warnings(check_scale_imbalance, phi, "phi")
+    assert len(matches) == 1 and "phi" in str(matches[0].message)
 
 
 def test_no_warning_on_normalized_inputs() -> None:
     sc = MinMaxScaler.from_bounds(low=[500.0, 0.0], high=[3000.0, 1.0])
     rng = np.random.default_rng(0)
-    raw = np.column_stack([
-        rng.uniform(500.0, 3000.0, size=12),
-        rng.uniform(0.0, 1.0, size=12),
-    ])
-    theta = sc.transform(raw)
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        StandardBatch(
-            mode=InputMode.DESIGN_ONLY,
-            theta=theta, phi=None,
-            labels=_binary_labels(B=12),
-        )
-    matches = [item for item in w if issubclass(item.category, ScaleImbalanceWarning)]
-    assert len(matches) == 0
+    raw = np.column_stack([rng.uniform(500.0, 3000.0, size=12), rng.uniform(0.0, 1.0, size=12)])
+    record, matches = _imbalance_warnings(check_scale_imbalance, sc.transform(raw), "theta")
+    assert not matches and not record["imbalanced"]
 
 
-def test_no_warning_for_single_feature() -> None:
-    """A 1-D θ has no comparator dimension to be 'imbalanced' against."""
+def test_outliers_and_bounded_columns_do_not_warn() -> None:
+    """Standardized columns: a rare outlier or a binary flag widens the range, not the spread."""
     rng = np.random.default_rng(0)
-    theta = rng.uniform(0.0, 1e6, size=(10, 1))
+    tail = rng.standard_normal(100_000)
+    tail[0] = 60.0  # range ~65 standard deviations
+    flag = rng.integers(0, 2, 100_000).astype(float)
+    values = np.column_stack([tail, (flag - flag.mean()) / flag.std()])
+    record, matches = _imbalance_warnings(check_scale_imbalance, values, "phi")
+    assert not matches and record["ratio"] < 1.1
+
+
+def test_single_constant_and_close_columns() -> None:
+    assert not _imbalance_warnings(scale_imbalance, [1e6], "theta")[1]  # one column
+    assert not _imbalance_warnings(scale_imbalance, [0.0, 1e-3, 5e-3], "theta")[1]  # 5×
+    record, matches = _imbalance_warnings(scale_imbalance, [0.0, 2.0], "theta")
+    assert not matches and record["ratio"] == 1.0  # a constant column is ignored
+
+
+def test_standard_batch_does_not_check_scales() -> None:
+    """Batches are rebuilt at every training step; the check runs once per dataset."""
+    theta = np.column_stack([np.linspace(500, 3000, 12), np.linspace(0, 1, 12)])
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         StandardBatch(
-            mode=InputMode.DESIGN_ONLY,
-            theta=theta, phi=None,
-            labels=_binary_labels(B=10),
+            mode=InputMode.DESIGN_ONLY, theta=theta, phi=None, labels=np.zeros((12, 4))
         )
-    matches = [item for item in w if issubclass(item.category, ScaleImbalanceWarning)]
-    assert len(matches) == 0
-
-
-def test_no_warning_when_ranges_are_close() -> None:
-    """A 5× range gap should not trigger the 10× threshold."""
-    rng = np.random.default_rng(0)
-    theta = np.column_stack([
-        rng.uniform(0.0, 5.0, size=15),  # range ~5
-        rng.uniform(0.0, 1.0, size=15),  # range ~1 → ratio ~5×
-    ])
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        StandardBatch(
-            mode=InputMode.DESIGN_ONLY,
-            theta=theta, phi=None,
-            labels=_binary_labels(B=15),
-        )
-    matches = [item for item in w if issubclass(item.category, ScaleImbalanceWarning)]
-    assert len(matches) == 0
+    assert not [item for item in w if issubclass(item.category, ScaleImbalanceWarning)]

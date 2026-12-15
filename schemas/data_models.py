@@ -26,15 +26,15 @@ from typing import Annotated, Any
 import numpy as np
 from pydantic import BaseModel, BeforeValidator, ConfigDict, model_validator
 
-# Per-feature range ratio above which we emit a scale-imbalance warning.
+# Per-feature spread ratio above which we emit a scale-imbalance warning.
 # Empirically — see CLAUDE.md / README §Scaling — the CNP encoder goes
 # scale-blind around 10× and is severely degraded by ~100×.
 SCALE_IMBALANCE_THRESHOLD = 10.0
 
 
 class ScaleImbalanceWarning(UserWarning):
-    """Emitted when a StandardBatch's θ or φ has dimensions whose
-    range differs by more than :data:`SCALE_IMBALANCE_THRESHOLD`.
+    """Emitted by :func:`scale_imbalance` when the θ or φ columns of a dataset have spreads
+    that differ by more than :data:`SCALE_IMBALANCE_THRESHOLD`.
 
     The CNP encoder is an MLP that fits the *raw* numerical input; if
     one feature spans 10³ and another spans 10⁰, gradients on the
@@ -42,6 +42,37 @@ class ScaleImbalanceWarning(UserWarning):
     Normalize with :class:`core.scaling.MinMaxScaler` before building
     the batch (see README §Scaling for the recommended workflow).
     """
+
+
+def scale_imbalance(spread, label: str) -> dict:
+    """Check the per-column spreads (e.g. standard deviations) of one input of a dataset.
+
+    Run it once per dataset where the data are created, from statistics computed there anyway,
+    never per batch: batches are rebuilt at every training step. Warns with
+    :class:`ScaleImbalanceWarning` when the largest positive spread exceeds the smallest by
+    more than :data:`SCALE_IMBALANCE_THRESHOLD`; constant columns are ignored. Returns a
+    record to store with the data: ``{"label", "spread", "ratio", "imbalanced"}``.
+    """
+    spread = np.asarray(spread, dtype=float).ravel()
+    positive = spread[spread > 0]
+    ratio = float(positive.max() / positive.min()) if positive.size >= 2 else 1.0
+    imbalanced = ratio > SCALE_IMBALANCE_THRESHOLD
+    if imbalanced:
+        warnings.warn(
+            f"{label} has column spreads that differ by {ratio:.1f}× (spreads = "
+            f"{spread.tolist()}). The CNP encoder is sensitive to scale imbalance >10× and may "
+            "become 'feature-blind' to small-magnitude dimensions. Consider normalizing with "
+            "core.scaling.MinMaxScaler before constructing the StandardBatch.",
+            ScaleImbalanceWarning,
+            stacklevel=2,
+        )
+    return dict(label=label, spread=spread.tolist(), ratio=ratio, imbalanced=imbalanced)
+
+
+def check_scale_imbalance(values, label: str) -> dict:
+    """:func:`scale_imbalance` of an array ``[..., D]``: standard deviation per column."""
+    values = np.asarray(values, dtype=float)
+    return scale_imbalance(values.reshape(-1, values.shape[-1]).std(axis=0), label)
 
 
 class InputMode(str, Enum):  # noqa: UP042 (StrEnum changes str() of members)
@@ -254,7 +285,6 @@ class StandardBatch(BaseModel):
             if np.any((self.beta < 0.0) | (self.beta > 1.0)):
                 raise ValueError("beta values must lie in [0, 1].")
 
-        self._warn_on_scale_imbalance()
         return self
 
     def _check_labels(self) -> None:
@@ -276,41 +306,6 @@ class StandardBatch(BaseModel):
         padding = ~self.event_mask
         if np.any(self.labels[padding] != 0):
             raise ValueError("Padded events beyond event_counts must have zero labels")
-
-    def _warn_on_scale_imbalance(self) -> None:
-        """Emit :class:`ScaleImbalanceWarning` when per-feature ranges
-        of ``θ`` or ``φ`` differ by more than
-        :data:`SCALE_IMBALANCE_THRESHOLD` ×.
-
-        Detection only — the user is responsible for normalization
-        (see :class:`core.scaling.MinMaxScaler`). Suppress with
-        ``warnings.simplefilter("ignore", ScaleImbalanceWarning)`` if
-        the imbalance is intentional.
-        """
-        for label, arr in (("theta", self.theta), ("phi", self.phi)):
-            if arr is None or arr.shape[-1] < 2:
-                continue
-            # Range per feature, reduced over all leading axes.
-            reduce_axes = tuple(range(arr.ndim - 1))
-            ranges = arr.max(axis=reduce_axes) - arr.min(axis=reduce_axes)
-            if ranges.size < 2:
-                continue
-            positive = ranges[ranges > 0]
-            if positive.size < 2:
-                continue
-            ratio = float(positive.max() / positive.min())
-            if ratio > SCALE_IMBALANCE_THRESHOLD:
-                warnings.warn(
-                    f"{label} has feature ranges that differ by {ratio:.1f}× "
-                    f"(per-dim ranges = {ranges.tolist()}). The CNP "
-                    "encoder is sensitive to scale imbalance >10× and "
-                    "may become 'feature-blind' to small-magnitude "
-                    "dimensions. Consider normalizing with "
-                    "core.scaling.MinMaxScaler before constructing the "
-                    "StandardBatch.",
-                    ScaleImbalanceWarning,
-                    stacklevel=4,
-                )
 
 
 class ModelPrediction(BaseModel):

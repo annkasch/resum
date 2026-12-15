@@ -131,9 +131,12 @@ mu, var = mfgp.predict(theta_scaler.transform(theta_query_raw))
 theta_next_raw = theta_scaler.inverse_transform(record.theta_next.reshape(1, -1))[0]
 ```
 
-If you skip normalization on imbalanced inputs, the framework emits a
-`ScaleImbalanceWarning` at `StandardBatch` construction. The threshold
-is a 10× per-feature range gap — see `schemas.data_models.SCALE_IMBALANCE_THRESHOLD`.
+Check the scales once per dataset, where it is created: `scale_imbalance(spread, label)`
+(per-column standard deviations, e.g. from statistics the preparation computes anyway) or
+`check_scale_imbalance(values, label)` (an array) in `schemas.data_models` emit
+`ScaleImbalanceWarning` when the spreads differ by more than 10×
+(`SCALE_IMBALANCE_THRESHOLD`; constant columns ignored) and return a record to store with the
+data. `StandardBatch` does not check: batches are rebuilt at every training step.
 
 ## Datasets and providers
 

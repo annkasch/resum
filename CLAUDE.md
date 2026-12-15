@@ -105,7 +105,8 @@ After a change, run `scripts/smoke.py` (pipeline check only; also `pytest -m smo
   continuous-density and count-mass NLL.
 - Input scaling: the encoder MLP is scale-blind for features differing ≥ ~10× in range.
   Normalize with `core.scaling.MinMaxScaler` before building a `StandardBatch` and persist the
-  scaler; `ScaleImbalanceWarning` only detects, never auto-scales.
+  scaler; `scale_imbalance` (once per dataset, never per batch) only detects, never
+  auto-scales.
 - Decoupling: PyTorch and GPy/Emukit stacks stay separate. GPy/Emukit are imported only in
   `core/surrogate_mfgp.py`, `core/binomial_gp.py`, `core/optimizer.py`; they meet the Torch
   models only through numpy (`core/mfgp_pipeline.py`, `core/surrogates/mfgp_stage.py`).
